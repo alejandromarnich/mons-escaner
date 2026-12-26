@@ -59,7 +59,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
 </section>
 
 <section id="vContar" hidden>
-  <div class="top"><h1>Escáner Mons</h1><span class="m"><span id="quien"></span> · v23 <button class="chico" id="btnAjustes" aria-label="Ajustes">⚙</button></span></div>
+  <div class="top"><h1>Escáner Mons</h1><span class="m"><span id="quien"></span> · v24 <button class="chico" id="btnAjustes" aria-label="Ajustes">⚙</button></span></div>
   <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
     <div><div class="m s">Tu rack</div><b id="rackTxt">Sin rack</b></div>
     <button class="chico" id="btnCambiar">Cambiar</button>
@@ -69,6 +69,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
   <div class="m s" id="estCam">Cámara: iniciando…</div>
   <div class="row" id="filaCam" hidden><button id="btnCam">Iniciar cámara</button></div>
   <div class="row"><button id="btnTeclado">⌨ Escribir código</button><button id="btnMas1" disabled>+1 igual</button></div>
+  <div class="row"><button id="btnOff" disabled>No vender online (última prenda)</button></div>
   <div class="row" id="filaCod" hidden><input id="manual" class="cod" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" placeholder="Código">
     <button class="abc" id="abcManual">ABC</button><button class="p" id="btnManual" style="flex:0 0 96px">Agregar</button></div>
   <div id="ult"><div class="m">Apunta la cámara al código de barras</div></div>
@@ -154,7 +155,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
   function el(tag, txt, cls) { var e = document.createElement(tag); if (txt !== undefined) e.textContent = txt; if (cls) e.className = cls; return e; }
   // "CD0234 · ROSE GOLD" → "CD0234 · Rose Gold": las palabras con números (modelos) quedan en mayúsculas
   function linda(s) { return String(s || '').replace(/[0-9A-Za-zÁÉÍÓÚÑÜáéíóúñü]+/g, function (w) { return /\d/.test(w) || /^(X{0,3}[SL]|M)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }); }
-  var VERSION = 23;
+  var VERSION = 24;
   function esMons(c) { return /^510\d{7}$/.test(String(c || '')); }   // etiqueta Mons: siempre un color y talla
 
   // --- configuración: llega una vez en el enlace (#u=...&t=...) y se guarda en el teléfono
@@ -189,6 +190,29 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
   var enviando = false, pausado = false, cerrado = false;
   var ultimoIgual = null; // último vestido reconocido: "+1 igual" agrega otro igual sin volver a escanear
 
+  var ultimo1 = null;       // último escaneo hecho en este teléfono: el botón "No vender online" actúa sobre él
+
+  // --- no vender online (prenda deteriorada): es por escaneo, así de 3 iguales puede quedar fuera solo 1
+  function actual(x) { return escaneos.filter(function (e) { return (x.id && e.id === x.id) || (x.fila && e.fila === x.fila); })[0] || x; }
+  function pintarOff() {
+    var b = $('btnOff'), x = ultimo1 && actual(ultimo1);
+    b.disabled = !x; b.textContent = x && x.off ? 'No va online ✓ (tocar para deshacer)' : 'No vender online (última prenda)';
+    b.className = x && x.off ? 'sel' : '';
+  }
+  function enviarOff(x, off) {
+    function revertir(msg) { x.off = !off; aviso(msg); pintarOff(); pintarLista(); }
+    post({ accion: 'noOnline', fila: x.fila, c: x.c, off: off }).then(function (r) {
+      if (!r || !r.ok) revertir('No se pudo marcar: ' + textoError(r && r.error));
+    }).catch(function () { revertir('Sin conexión: no se pudo marcar. Inténtalo de nuevo.'); });
+  }
+  function marcarOff(x, off) {
+    var q = cola.filter(function (c) { return c.id === x.id; })[0];
+    if (!q && !x.fila) { aviso('Este escaneo aún no tiene fila: espera un momento y vuelve a intentar.'); return; }
+    x.off = off;
+    if (q) { q.off = off; guardar('cola', cola); } else enviarOff(x, off);   // en cola: viaja junto con el escaneo
+    pintarOff(); pintarLista();
+  }
+
   function aviso(t) { var a = $('aviso'); if (!t) { a.style.display = 'none'; return; } a.textContent = t; a.style.display = 'block'; }
   function pintarCuenta() { $('nEnv').textContent = enviados; $('nPend').textContent = cola.length; $('nPend').className = cola.length ? 'warn' : ''; guardar('cola', cola); guardar('enviados', enviados); }
 
@@ -204,6 +228,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
 
   // --- rack
   function ponerRack(r) {
+    if ((r || '') !== rack && ultimo1) { ultimo1 = null; pintarOff(); }
     rack = r || ''; guardar('rack', rack);
     $('rackTxt').textContent = rack ? linda(rack) : 'Sin rack: toca Cambiar';
     $('btnTerminar').disabled = !rack;
@@ -226,7 +251,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
       if (!r || !r.ok) return;
       var pend = escaneos.filter(function (x) { return x.pend; });
       escaneos = pend.concat(r.escaneos);
-      pintarLista();
+      pintarOff(); pintarLista();
     }).catch(function () {});
   }
   function pintarLista() {
@@ -241,10 +266,13 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
       var li = el('li'), d = el('span', txt, 'd');
       if (x.estado === 'DESCONOCIDO' || x.estado === 'COMPLETAR') { d.className = 'd warn'; li.className = 'toca'; d.onclick = function () { abrirVincular(x); }; }
       if (n > 1) d.appendChild(el('span', '×' + n, 'x'));
+      var fuera = filtro === 'esc' ? 0 : mios.filter(function (y) { return y.off && (y.clave || ('?' + y.c)) === (x.clave || ('?' + x.c)) && (filtro !== 'per' || (y.quien || nombre) === (x.quien || nombre)); }).length;
+      if (fuera) d.appendChild(el('span', ' · ' + fuera + ' no online', 'warn'));
       li.appendChild(d);
       var der = el('span', '', 'm s'); der.style.display = 'flex'; der.style.gap = '8px'; der.style.alignItems = 'center';
       if (filtro === 'esc' && x.hora) der.appendChild(el('span', x.hora));
       if (x.fila && !x.pend && x.estado === 'RECONOCIDO') { var be = el('button', 'Editar', 'chico'); be.onclick = function () { abrirEditar(x); }; der.appendChild(be); }
+      if (filtro === 'esc') { var bo = el('button', x.off ? 'No online ✓' : 'No online', 'chico' + (x.off ? ' sel' : '')); bo.onclick = function () { marcarOff(x, !x.off); }; der.appendChild(bo); }
       var b = el('button', 'Anular', 'chico'); b.onclick = function () { anular(x); }; der.appendChild(b);
       li.appendChild(der); ul.appendChild(li);
     }
@@ -292,7 +320,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
   function enviar() {
     if (enviando || !cola.length) return; enviando = true;
     var grupo = cola.slice(0, 20);
-    post({ accion: 'guardar', items: grupo.map(function (q) { return { c: q.c, id: q.id, ts: q.ts, lg: q.lg, v: q.v || '' }; }) }).then(function (r) {
+    post({ accion: 'guardar', items: grupo.map(function (q) { return { c: q.c, id: q.id, ts: q.ts, lg: q.lg, v: q.v || '', off: q.off === true }; }) }).then(function (r) {
       enviando = false;
       if (!r || !r.ok) {
         var e = r && r.error;
@@ -303,9 +331,13 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
       var fallo = '', ultimo = null;
       r.resultados.forEach(function (res) {
         if (!res.ok) { fallo = res.error; return; }
+        var q = cola.filter(function (c) { return c.id === res.id; })[0];
         cola = cola.filter(function (q) { return q.id !== res.id; }); enviados++;
+        if (ultimo1 && ultimo1.id === res.id) { ultimo1.fila = res.fila; ultimo1.pend = false; }
         var x = escaneos.filter(function (e) { return e.id === res.id; })[0];
         if (x) { x.pend = false; x.fila = res.fila; x.estado = res.estado; x.detalle = res.detalle; x.estilo = res.estilo; x.clave = res.clave || ''; x.sugeridos = res.sugeridos; x.lg = ''; }
+        // marcado mientras se enviaba (o el servidor no lo anotó): se manda aparte
+        if (q && (q.off === true) !== (res.off === true)) enviarOff(x || { fila: res.fila, c: q.c }, q.off === true);
         ultimo = { res: res, x: x };
         if (res.terminado) aviso('Ese rack está terminado: este escaneo queda pendiente de confirmar.');
       });
@@ -326,13 +358,15 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
     if (!rack) { pitido(false); banner(c, 'No se guardó: primero elige el rack', 'bad'); aviso('Elige un rack (botón Cambiar) antes de escanear.'); return; }
     var ahora = Date.now(), item = { c: c, id: ahora.toString(36) + Math.random().toString(36).slice(2, 8), ts: ahora, lg: rack, v: v || '' };
     cola.push(item);
-    escaneos.unshift({ id: item.id, c: c, pend: true, lg: rack, clave: v || '', hora: new Date(ahora).toTimeString().slice(0, 5) });
-    destello(); banner(c, 'Enviando…', '');
+    ultimo1 = { id: item.id, c: c, pend: true, lg: rack, clave: v || '', hora: new Date(ahora).toTimeString().slice(0, 5) };
+    escaneos.unshift(ultimo1);
+    destello(); banner(c, 'Enviando…', ''); pintarOff();
     pintarCuenta(); pintarLista(); enviar();
   }
   function anular(x) {
     if (!confirm('¿Anular ' + (x.estado === 'RECONOCIDO' ? linda(x.detalle) : x.c) + '?')) return;
     var pos = -1; cola.forEach(function (q, i) { if (q.id === x.id) pos = i; });
+    if (ultimo1 && actual(ultimo1) === x) { ultimo1 = null; pintarOff(); }
     if (pos >= 0) { cola.splice(pos, 1); escaneos = escaneos.filter(function (e) { return e !== x; }); pintarCuenta(); pintarLista(); return; }
     if (!x.fila) { aviso('Este escaneo aún no tiene fila: espera un momento y vuelve a intentar.'); return; }
     post({ accion: 'anular', fila: x.fila, c: x.c }).then(function (r) {
@@ -406,7 +440,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
       if (!r || !r.ok || dRack !== x) return;
       var s = r.resumen; $('dEsc').textContent = s.escaneos; $('dVest').textContent = s.vestidos.length;
       if (!s.escaneos) $('dLista').appendChild(el('li', 'Vacío: aún no tiene escaneos', 'm'));
-      s.vestidos.forEach(function (v) { var li = el('li'); li.appendChild(el('span', linda((v.modelo || v.descripcion) + ' · ' + v.color + ' · ' + v.talla), 'd')); li.appendChild(el('b', String(v.cantidad))); $('dLista').appendChild(li); });
+      s.vestidos.forEach(function (v) { var li = el('li'); li.appendChild(el('span', linda((v.modelo || v.descripcion) + ' · ' + v.color + ' · ' + v.talla), 'd')); li.appendChild(el('b', String(v.cantidad) + (v.noOnline ? ' (' + v.noOnline + ' no online)' : ''))); $('dLista').appendChild(li); });
       var av = []; if (s.porVincular) av.push(s.porVincular + ' por vincular'); if (s.porCompletar) av.push(s.porCompletar + ' sin color y talla'); if (s.dobles) av.push(s.dobles + ' posible lectura doble');
       if (av.length) { $('dAvisos').hidden = false; $('dAvisos').textContent = ''; $('dAvisos').appendChild(el('b', av.join(' · '), 'warn')); }
     }).catch(function () { $('dEsc').textContent = '?'; $('dLista').appendChild(el('li', 'Sin conexión: no se pudo cargar.', 'm')); });
@@ -690,6 +724,7 @@ li .d{flex:1;min-width:0;overflow-wrap:anywhere}li.toca{cursor:pointer}
   // Agregar deja el campo listo para el siguiente código (el teclado sigue abierto)
   $('btnManual').onclick = function () { var c = $('manual').value.trim().toUpperCase(); if (!c) { $('manual').focus(); return; } agregar(c); $('manual').value = ''; $('manual').focus(); };
   $('manual').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('btnManual').click(); } });
+  $('btnOff').onclick = function () { if (ultimo1) { var x = actual(ultimo1); marcarOff(x, !x.off); } };
   $('btnMas1').onclick = function () { if (ultimoIgual) agregar(ultimoIgual.c, ultimoIgual.clave); };
   $('btnAjustes').onclick = function () { pintarCuenta(); mostrar('vAjustes'); };
   $('btnAjVolver').onclick = function () { mostrar('vContar'); };
